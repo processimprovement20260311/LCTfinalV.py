@@ -1537,9 +1537,17 @@ def _compute_title_bonus(state):
     return bonus
 
 
-def _results_implied_rating(rolling_win_pct):
+def _results_implied_rating(rolling_win_pct, title_bonus=0.0):
     cfg = CYCLE_CFG
-    implied = cfg["results_map_mean"] + (rolling_win_pct - 0.50) * cfg["results_map_slope"]
+    reg_implied = cfg["results_map_mean"] + (rolling_win_pct - 0.50) * cfg["results_map_slope"]
+
+    # Convert postseason title_bonus (0 to ~8.3) into a win-pct-equivalent lift.
+    # Max title_bonus (~8.3) maps to a 0.85 win-pct equivalent.
+    post_wp = 0.50 + (title_bonus / 8.3) * 0.35 if title_bonus > 0 else 0.50
+    post_implied = cfg["results_map_mean"] + (post_wp - 0.50) * cfg["results_map_slope"]
+
+    # Blend: 65% regular season, 35% postseason
+    implied = 0.65 * reg_implied + 0.35 * post_implied
     return clamp(implied, cfg["results_map_lo"], cfg["results_map_hi"])
 
 
