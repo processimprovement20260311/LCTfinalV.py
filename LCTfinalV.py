@@ -31,7 +31,7 @@ CYCLE_CFG = {
     "era_shift_chance": 0.14,
 
     "form_decay": 0.20,
-    "form_cap": 10.0,
+    "form_cap": 20.0,
     "hard_floor": 40.0,
     "hard_ceiling": 99.99,
 
@@ -40,7 +40,7 @@ CYCLE_CFG = {
     "results_map_mean": 82.0,
     "results_map_slope": 55.0,
     "results_map_lo": 65.0,
-    "results_map_hi": 91.0,
+    "results_map_hi": 105.0,
 }
 
 # ---- Career Rating tuning knobs ----
