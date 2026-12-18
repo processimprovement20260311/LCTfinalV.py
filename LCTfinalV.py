@@ -1594,8 +1594,9 @@ def evolve_ratings(state):
 
         c["core"] = c["core"] + cfg["drift_rate"] * (c["target"] - c["core"])
 
-        implied = _results_implied_rating(rolling_win_pct[team])
+               implied = _results_implied_rating(rolling_win_pct[team], title_bonus[team])
         c["core"] = c["core"] + cfg["results_pull_rate"] * (implied - c["core"])
+        c["core"] = max(c["core"], implied) if title_bonus[team] >= 5.0 else c["core"]
         c["core"] = round(c["core"], 4)
 
         c["form"] = c["form"] * (1.0 - cfg["form_decay"])
