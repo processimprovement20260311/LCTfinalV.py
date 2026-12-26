@@ -9,6 +9,9 @@ import zipfile
 
 import streamlit as st
 import pandas as pd
+@st.cache_data(show_spinner="Loading save file...")
+def load_save(file_name: str, file_size: int, raw_bytes: bytes):
+    return json.loads(raw_bytes)
 
 # ============================================================
 # ENGINE CORE
@@ -1541,12 +1544,9 @@ def _results_implied_rating(rolling_win_pct, title_bonus=0.0):
     cfg = CYCLE_CFG
     reg_implied = cfg["results_map_mean"] + (rolling_win_pct - 0.50) * cfg["results_map_slope"]
 
-    # Convert postseason title_bonus (0 to ~8.3) into a win-pct-equivalent lift.
-    # Max title_bonus (~8.3) maps to a 0.85 win-pct equivalent.
     post_wp = 0.50 + (title_bonus / 8.3) * 0.35 if title_bonus > 0 else 0.50
     post_implied = cfg["results_map_mean"] + (post_wp - 0.50) * cfg["results_map_slope"]
 
-    # Blend: 65% regular season, 35% postseason
     implied = 0.65 * reg_implied + 0.35 * post_implied
     return clamp(implied, cfg["results_map_lo"], cfg["results_map_hi"])
 
@@ -1801,205 +1801,205 @@ def _team_playoff_result(history_entry, team):
     }
 
 
-def _team_cup_result(history_entry, team):
-    cup = history_entry["Cup Data"]
-    reached = None
+def _team_playoff_round(history_entry, team):
+    """Furthest playoff round reached: 'WC', 'Div', 'BC', 'SB', or 'Missed'."""
+    p = history_entry["Playoff Data"]
+    seeds = p["seeds"]
 
-    for stage, label in [("qf", "qf"), ("sf", "sf")]:
+    if team not in seeds.values():
+        return "Missed"
+
+    last_stage = None
+    for stage, label in [("wc", "WC"), ("div", "Div"), ("bc", "BC"), ("sb", "SB")]:
+        for g in p.get(stage) or []:
+            if team in (g["home_team"], g["away_team"]):
+                last_stage = label
+                break
+
+    return last_stage if last_stage is not None else "Missed"
+
+
+def _team_cup_result(history_entry, team):
+    """Furthest Cup round reached: 'Group', 'R16', 'QF', 'SF', 'Final'."""
+    cup = history_entry["Cup Data"]
+    reached = "Group"
+
+    seeds = cup.get("seeds") or []
+    if team in seeds:
+        reached = "R16"
+
+    for stage, label in [("r16", "R16"), ("qf", "QF"), ("sf", "SF")]:
         for series in cup.get(stage) or []:
             if team in series["matchup"].split(" vs "):
                 reached = label
 
     final = cup.get("final")
     if final and team in (final["home_team"], final["away_team"]):
-        reached = "final"
+        reached = "Final"
 
     return reached
 
 
 def _team_soe_result(history_entry, team):
+    """Furthest SOE round reached: 'R32', 'R16', 'QF', 'SF', 'Final'."""
     soe = history_entry["SOE Data"]
-    reached = None
+    reached = "R32"
 
-    for stage, label in [("qf", "qf"), ("sf", "sf")]:
+    for stage, label in [("r16", "R16"), ("qf", "QF"), ("sf", "SF")]:
         for series in soe.get(stage) or []:
             if team in series["matchup"].split(" vs "):
                 reached = label
 
     final = soe.get("final")
     if final and team in (final["home_team"], final["away_team"]):
-        reached = "final"
+        reached = "Final"
 
     return reached
 
 
-def compute_career_ratings(history):
-    if not history:
-        return {}
-
-    cfg = CAREER_CFG
-
-    state = {
+def _career_state_init():
+    return {
         t: {
-            "S_sum": 0.0,
-            "seasons": 0,
-            "title_streak_league": 0,
-            "title_streak_cup": 0,
-            "title_streak_soe": 0,
-            "title_streak_sb": 0,
-            "appear_streak": 0,
-            "appear_drought": 0,
-            "win_drought": 0,
-            "T_total": 0.0,
-            "R_total": 0.0,
-            "C_total": 0.0,
-            "P_total": 0.0,
+            "S_sum": 0.0, "seasons": 0,
+            "title_streak_league": 0, "title_streak_cup": 0,
+            "title_streak_soe": 0, "title_streak_sb": 0,
+            "appear_streak": 0, "appear_drought": 0, "win_drought": 0,
+            "T_total": 0.0, "R_total": 0.0, "C_total": 0.0, "P_total": 0.0,
         }
         for t in TEAMS
     }
 
-    for h in history:
-        league_champ = h["League Champ"]
-        cup_champ = h["Cup Champ"]
-        soe_champ = h["SOE Champ"]
-        sb_champ = h["SB Champ"]
 
-        for t in TEAMS:
-            st_t = state[t]
-            st_t["seasons"] += 1
+def _career_accumulate_season(state, h):
+    """Advance per-team career accumulators by one season (in place)."""
+    cfg = CAREER_CFG
+    league_champ = h["League Champ"]
+    cup_champ = h["Cup Champ"]
+    soe_champ = h["SOE Champ"]
+    sb_champ = h["SB Champ"]
 
-            T = 0.0
-            trophies_won = 0
+    for t in TEAMS:
+        st_t = state[t]
+        st_t["seasons"] += 1
 
-            if sb_champ == t:
-                mult = min(1 + cfg["repeat_step"] * max(0, st_t["title_streak_sb"]), cfg["repeat_cap"])
-                T += cfg["sb_trophy"] * mult
-                st_t["title_streak_sb"] += 1
-                trophies_won += 1
-            else:
-                st_t["title_streak_sb"] = 0
+        T = 0.0
+        trophies_won = 0
 
-            if league_champ == t:
-                mult = min(1 + cfg["repeat_step"] * max(0, st_t["title_streak_league"]), cfg["repeat_cap"])
-                T += cfg["league_trophy"] * mult
-                st_t["title_streak_league"] += 1
-                trophies_won += 1
-            else:
-                st_t["title_streak_league"] = 0
+        if sb_champ == t:
+            mult = min(1 + cfg["repeat_step"] * max(0, st_t["title_streak_sb"]), cfg["repeat_cap"])
+            T += cfg["sb_trophy"] * mult
+            st_t["title_streak_sb"] += 1
+            trophies_won += 1
+        else:
+            st_t["title_streak_sb"] = 0
 
-            if cup_champ == t:
-                mult = min(1 + cfg["repeat_step"] * max(0, st_t["title_streak_cup"]), cfg["repeat_cap"])
-                T += cfg["cup_trophy"] * mult
-                st_t["title_streak_cup"] += 1
-                trophies_won += 1
-            else:
-                st_t["title_streak_cup"] = 0
+        if league_champ == t:
+            mult = min(1 + cfg["repeat_step"] * max(0, st_t["title_streak_league"]), cfg["repeat_cap"])
+            T += cfg["league_trophy"] * mult
+            st_t["title_streak_league"] += 1
+            trophies_won += 1
+        else:
+            st_t["title_streak_league"] = 0
 
-            if soe_champ == t:
-                mult = min(1 + cfg["repeat_step"] * max(0, st_t["title_streak_soe"]), cfg["repeat_cap"])
-                T += cfg["soe_trophy"] * mult
-                st_t["title_streak_soe"] += 1
-                trophies_won += 1
-            else:
-                st_t["title_streak_soe"] = 0
+        if cup_champ == t:
+            mult = min(1 + cfg["repeat_step"] * max(0, st_t["title_streak_cup"]), cfg["repeat_cap"])
+            T += cfg["cup_trophy"] * mult
+            st_t["title_streak_cup"] += 1
+            trophies_won += 1
+        else:
+            st_t["title_streak_cup"] = 0
 
-            if trophies_won >= 2:
-                T += cfg["multi_trophy_bonus"]
+        if soe_champ == t:
+            mult = min(1 + cfg["repeat_step"] * max(0, st_t["title_streak_soe"]), cfg["repeat_cap"])
+            T += cfg["soe_trophy"] * mult
+            st_t["title_streak_soe"] += 1
+            trophies_won += 1
+        else:
+            st_t["title_streak_soe"] = 0
 
-            R = 0.0
-            pr = _team_playoff_result(h, t)
-            cr = _team_cup_result(h, t)
-            sr = _team_soe_result(h, t)
+        if trophies_won >= 2:
+            T += cfg["multi_trophy_bonus"]
 
-            if pr["qualified"]:
-                if pr["wildcard_lottery"] and pr["playoff_wins"] == 0 and not pr["received_bye"]:
-                    pass
-                else:
-                    R += cfg["playoff_qualify_pts"]
+        R = 0.0
+        pr = _team_playoff_result(h, t)
+        cr = _team_cup_result(h, t)
+        sr = _team_soe_result(h, t)
 
-            playoff_win_units = pr["playoff_wins"]
-            if pr["received_bye"]:
-                playoff_win_units += 1
-            R += cfg["playoff_win_pts"] * playoff_win_units
+        if pr["qualified"]:
+            if not (pr["wildcard_lottery"] and pr["playoff_wins"] == 0 and not pr["received_bye"]):
+                R += cfg["playoff_qualify_pts"]
 
-            if cr == "final":
-                R += cfg["cup_qf"] + cfg["cup_sf"] + cfg["cup_final"]
-            elif cr == "sf":
-                R += cfg["cup_qf"] + cfg["cup_sf"]
-            elif cr == "qf":
-                R += cfg["cup_qf"]
+        playoff_win_units = pr["playoff_wins"] + (1 if pr["received_bye"] else 0)
+        R += cfg["playoff_win_pts"] * playoff_win_units
 
-            if sr == "final":
-                R += cfg["soe_qf"] + cfg["soe_sf"] + cfg["soe_final"]
-            elif sr == "sf":
-                R += cfg["soe_qf"] + cfg["soe_sf"]
-            elif sr == "qf":
-                R += cfg["soe_qf"]
+        if cr == "Final":
+            R += cfg["cup_qf"] + cfg["cup_sf"] + cfg["cup_final"]
+        elif cr == "SF":
+            R += cfg["cup_qf"] + cfg["cup_sf"]
+        elif cr == "QF":
+            R += cfg["cup_qf"]
 
-            C = 0.0
-            league_pts = h["Table"][t]["pts"]
-            C += (league_pts / 186.0) * cfg["league_eff_max"]
+        if sr == "Final":
+            R += cfg["soe_qf"] + cfg["soe_sf"] + cfg["soe_final"]
+        elif sr == "SF":
+            R += cfg["soe_qf"] + cfg["soe_sf"]
+        elif sr == "QF":
+            R += cfg["soe_qf"]
 
-            if pr["qualified"]:
-                st_t["appear_streak"] += 1
-            else:
-                st_t["appear_streak"] = 0
+        C = (h["Table"][t]["pts"] / 186.0) * cfg["league_eff_max"]
 
-            if st_t["appear_streak"] >= cfg["appear_streak_threshold"]:
-                C += min(
-                    st_t["appear_streak"] * cfg["appear_streak_rate"],
-                    cfg["appear_streak_cap"],
-                )
+        if pr["qualified"]:
+            st_t["appear_streak"] += 1
+        else:
+            st_t["appear_streak"] = 0
+        if st_t["appear_streak"] >= cfg["appear_streak_threshold"]:
+            C += min(st_t["appear_streak"] * cfg["appear_streak_rate"], cfg["appear_streak_cap"])
 
-            P = 0.0
-            if not pr["qualified"]:
-                st_t["appear_drought"] += 1
-            else:
-                st_t["appear_drought"] = 0
+        P = 0.0
+        if not pr["qualified"]:
+            st_t["appear_drought"] += 1
+        else:
+            st_t["appear_drought"] = 0
+        if st_t["appear_drought"] >= cfg["appear_drought_threshold"]:
+            P += min(
+                (st_t["appear_drought"] - (cfg["appear_drought_threshold"] - 1)) * cfg["appear_drought_rate"],
+                cfg["appear_drought_cap"],
+            )
 
-            if st_t["appear_drought"] >= cfg["appear_drought_threshold"]:
-                P += min(
-                    (st_t["appear_drought"] - (cfg["appear_drought_threshold"] - 1))
-                    * cfg["appear_drought_rate"],
-                    cfg["appear_drought_cap"],
-                )
+        won_or_bye = pr["playoff_wins"] > 0 or pr["received_bye"]
+        if pr["qualified"] and not won_or_bye:
+            st_t["win_drought"] += 1
+        elif won_or_bye:
+            st_t["win_drought"] = 0
+        if st_t["win_drought"] >= cfg["win_drought_threshold"]:
+            P += min(
+                (st_t["win_drought"] - (cfg["win_drought_threshold"] - 1)) * cfg["win_drought_rate"],
+                cfg["win_drought_cap"],
+            )
 
-            won_or_bye = pr["playoff_wins"] > 0 or pr["received_bye"]
-            if pr["qualified"] and not won_or_bye:
-                st_t["win_drought"] += 1
-            elif won_or_bye:
-                st_t["win_drought"] = 0
+        S_t = T + R + C - P
+        st_t["S_sum"] += S_t
+        st_t["T_total"] += T
+        st_t["R_total"] += R
+        st_t["C_total"] += C
+        st_t["P_total"] += P
 
-            if st_t["win_drought"] >= cfg["win_drought_threshold"]:
-                P += min(
-                    (st_t["win_drought"] - (cfg["win_drought_threshold"] - 1))
-                    * cfg["win_drought_rate"],
-                    cfg["win_drought_cap"],
-                )
 
-            S_t = T + R + C - P
-            st_t["S_sum"] += S_t
-            st_t["T_total"] += T
-            st_t["R_total"] += R
-            st_t["C_total"] += C
-            st_t["P_total"] += P
-
+def _career_snapshot(state):
+    cfg = CAREER_CFG
     avg_S = {t: state[t]["S_sum"] / max(1, state[t]["seasons"]) for t in TEAMS}
-
     vals = [avg_S[t] for t in TEAMS]
     mean = sum(vals) / len(vals)
     var = sum((v - mean) ** 2 for v in vals) / max(1, len(vals) - 1)
     stdev = var ** 0.5 if var > 0 else 1.0
 
-    result = {}
+    out = {}
     for t in TEAMS:
         z = (avg_S[t] - mean) / stdev if stdev > 0 else 0.0
-        rating = clamp(
-            cfg["final_mean"] + z * cfg["final_stdev"],
-            cfg["final_clamp_lo"], cfg["final_clamp_hi"],
-        )
+        rating = clamp(cfg["final_mean"] + z * cfg["final_stdev"],
+                       cfg["final_clamp_lo"], cfg["final_clamp_hi"])
         n = max(1, state[t]["seasons"])
-        result[t] = {
+        out[t] = {
             "rating": round(rating, 2),
             "avg_S": round(avg_S[t], 2),
             "T_avg": round(state[t]["T_total"] / n, 2),
@@ -2007,8 +2007,29 @@ def compute_career_ratings(history):
             "C_avg": round(state[t]["C_total"] / n, 2),
             "P_avg": round(state[t]["P_total"] / n, 2),
         }
+    return out
 
-    return result
+
+def compute_career_ratings(history):
+    if not history:
+        return {}
+    state = _career_state_init()
+    for h in history:
+        _career_accumulate_season(state, h)
+    return _career_snapshot(state)
+
+
+def compute_career_prefix_series(history, team):
+    """O(N) prefix career ratings for one team. Returns list aligned with history."""
+    if not history:
+        return []
+    state = _career_state_init()
+    series = []
+    for h in history:
+        _career_accumulate_season(state, h)
+        snap = _career_snapshot(state)
+        series.append(snap[team]["rating"])
+    return series
 
 
 # ============================================================
@@ -2094,6 +2115,7 @@ def update_all_time_stats(history_entry):
 TABLE1_COLUMNS = [
     "Team", "Base", "Current", "Career",
     "LG", "Cup", "SOE", "SB", "Total", "Playoffs",
+    "WC", "DIV", "BC", "SB App",
     "Avg LG", "Cup KO", "SOE SF", "Double", "Triple",
     "Longest Title Drought", "Longest Playoff Streak",
 ]
@@ -2105,194 +2127,167 @@ TABLE2_COLUMNS = [
 ]
 
 
-def _longest_title_drought(history, team):
-    n = len(history)
+def _build_team_counters(history):
+    """Single O(N) pass. Returns per-team dict of every counter analytics needs."""
+    counters = {
+        t: {
+            "titles": {"League": 0, "Cup": 0, "SOE": 0, "SB": 0},
+            "playoffs": 0,
+            "po_stage_apps": {"wc": 0, "div": 0, "bc": 0, "sb": 0},
+            "rank_sum": 0.0,
+            "cup_ko_apps": 0,
+            "soe_sf_apps": 0,
+            "double": 0,
+            "triple": 0,
+            "title_seasons": [],
+            "po_streak_best": 0,
+            "po_streak_cur": 0,
+            "po_wins": 0, "po_games": 0,
+            "cup_ko_wins": 0, "cup_ko_games": 0,
+            "soe_wins": 0, "soe_ties": 0,
+            "lg_pts_sum": 0.0,
+        }
+        for t in TEAMS
+    }
+
+    for h in history:
+        season_idx = h["Season"]
+        lg, cup, soe, sb = h["League Champ"], h["Cup Champ"], h["SOE Champ"], h["SB Champ"]
+        ranked = h["Ranked"]
+        p = h["Playoff Data"]
+        cupd = h["Cup Data"]
+        soed = h["SOE Data"]
+        seed_values = set(p["seeds"].values())
+
+        for t in TEAMS:
+            c = counters[t]
+            if t == lg:  c["titles"]["League"] += 1
+            if t == cup: c["titles"]["Cup"] += 1
+            if t == soe: c["titles"]["SOE"] += 1
+            if t == sb:  c["titles"]["SB"] += 1
+
+            if lg == t and cup == t and sb == t:
+                c["double"] += 1
+            if lg == t and cup == t and soe == t and sb == t:
+                c["triple"] += 1
+
+            if t in (lg, cup, soe, sb):
+                c["title_seasons"].append(season_idx)
+
+            c["rank_sum"] += (ranked.index(t) + 1)
+            c["lg_pts_sum"] += h["Table"][t]["pts"]
+
+            if t in seed_values:
+                c["playoffs"] += 1
+                c["po_streak_cur"] += 1
+                if c["po_streak_cur"] > c["po_streak_best"]:
+                    c["po_streak_best"] = c["po_streak_cur"]
+            else:
+                c["po_streak_cur"] = 0
+
+            for stage in ["wc", "div", "bc", "sb"]:
+                for g in p.get(stage) or []:
+                    if t in (g["home_team"], g["away_team"]):
+                        c["po_stage_apps"][stage] += 1
+                        c["po_games"] += 1
+                        if g["winner"] == t:
+                            c["po_wins"] += 1
+
+            if cupd.get("seeds") and t in cupd["seeds"]:
+                c["cup_ko_apps"] += 1
+            for stage in ["r16", "qf", "sf"]:
+                for series in cupd.get(stage) or []:
+                    if t in series["matchup"].split(" vs "):
+                        c["cup_ko_games"] += 1
+                        if series["winner"] == t:
+                            c["cup_ko_wins"] += 1
+            final = cupd.get("final")
+            if final and t in (final["home_team"], final["away_team"]):
+                c["cup_ko_games"] += 1
+                if final["winner"] == t:
+                    c["cup_ko_wins"] += 1
+
+            for stage in ["r32", "r16", "qf", "sf"]:
+                for series in soed.get(stage) or []:
+                    if t in series["matchup"].split(" vs "):
+                        c["soe_ties"] += 1
+                        if series["winner"] == t:
+                            c["soe_wins"] += 1
+            sfinal = soed.get("final")
+            if sfinal and t in (sfinal["home_team"], sfinal["away_team"]):
+                c["soe_ties"] += 1
+                if sfinal["winner"] == t:
+                    c["soe_wins"] += 1
+
+            for series in soed.get("sf") or []:
+                if t in series["matchup"].split(" vs "):
+                    c["soe_sf_apps"] += 1
+                    break
+
+    return counters
+
+
+def _longest_gap(title_seasons, n):
     if n == 0:
         return 0
-    title_seasons = [
-        i + 1
-        for i, h in enumerate(history)
-        if team in (h["League Champ"], h["Cup Champ"], h["SOE Champ"], h["SB Champ"])
-    ]
     if not title_seasons:
         return n
-
-    candidates = [
-        title_seasons[0] - 1,
-        n - title_seasons[-1],
-    ]
+    gaps = [title_seasons[0] - 1, n - title_seasons[-1]]
     for i in range(len(title_seasons) - 1):
-        gap = title_seasons[i + 1] - title_seasons[i] - 1
-        candidates.append(max(0, gap))
-
-    return max(candidates)
-
-
-def _longest_playoff_streak(history, team):
-    best = 0
-    cur = 0
-    for h in history:
-        if team in h["Playoff Data"]["seeds"].values():
-            cur += 1
-            if cur > best:
-                best = cur
-        else:
-            cur = 0
-    return best
-
-
-def _playoff_win_pct(history, team):
-    wins = 0
-    games = 0
-    for h in history:
-        p = h["Playoff Data"]
-        for stage in ["wc", "div", "bc", "sb"]:
-            for g in p.get(stage) or []:
-                if team in (g["home_team"], g["away_team"]):
-                    games += 1
-                    if g["winner"] == team:
-                        wins += 1
-    return round(100 * wins / games, 1) if games > 0 else 0.0
-
-
-def _cup_ko_win_pct(history, team):
-    wins = 0
-    played = 0
-    for h in history:
-        cup = h["Cup Data"]
-        for stage in ["r16", "qf", "sf"]:
-            for series in cup.get(stage) or []:
-                if team in series["matchup"].split(" vs "):
-                    played += 1
-                    if series["winner"] == team:
-                        wins += 1
-        final = cup.get("final")
-        if final and team in (final["home_team"], final["away_team"]):
-            played += 1
-            if final["winner"] == team:
-                wins += 1
-    return round(100 * wins / played, 1) if played > 0 else 0.0
-
-
-def _soe_win_pct(history, team):
-    wins = 0
-    ties = 0
-    for h in history:
-        soe = h["SOE Data"]
-        for stage in ["r32", "r16", "qf", "sf"]:
-            for series in soe.get(stage) or []:
-                if team in series["matchup"].split(" vs "):
-                    ties += 1
-                    if series["winner"] == team:
-                        wins += 1
-        final = soe.get("final")
-        if final and team in (final["home_team"], final["away_team"]):
-            ties += 1
-            if final["winner"] == team:
-                wins += 1
-    return round(100 * wins / ties, 1) if ties > 0 else 0.0
-
-
-def _double_crowns(history, team):
-    count = 0
-    for h in history:
-        if h["League Champ"] == team and h["Cup Champ"] == team and h["SB Champ"] == team:
-            count += 1
-    return count
-
-
-def _triple_crowns(history, team):
-    count = 0
-    for h in history:
-        if (
-            h["League Champ"] == team
-            and h["Cup Champ"] == team
-            and h["SOE Champ"] == team
-            and h["SB Champ"] == team
-        ):
-            count += 1
-    return count
-
-
-def _lg_avg_points(history, team):
-    if not history:
-        return 0.0
-    pts = [h["Table"][team]["pts"] for h in history]
-    return round(sum(pts) / len(pts), 1)
+        gaps.append(max(0, title_seasons[i + 1] - title_seasons[i] - 1))
+    return max(gaps)
 
 
 def build_analytics_tables(history, current_ratings, career=None):
     if career is None:
         career = compute_career_ratings(history)
 
+    counters = _build_team_counters(history)
+    n = len(history)
     rows1 = []
     rows2 = []
+
     for team in TEAMS:
-        wins = [
-            sum(1 for h in history if h[k] == team)
-            for k in ["League Champ", "Cup Champ", "SOE Champ", "SB Champ"]
-        ]
-        total = sum(wins)
-
-        playoff_apps = sum(
-            1 for h in history if team in h["Playoff Data"]["seeds"].values()
-        )
-
-        if history:
-            ranks = [h["Ranked"].index(team) + 1 for h in history]
-            avg_lg = round(sum(ranks) / len(ranks), 2)
-        else:
-            avg_lg = 0.0
-
-        cup_ko = sum(
-            1 for h in history
-            if h["Cup Data"].get("seeds") and team in h["Cup Data"]["seeds"]
-        )
-
-        soe_sf = 0
-        for h in history:
-            reached = False
-            for series in h["SOE Data"].get("sf") or []:
-                if team in series["matchup"].split(" vs "):
-                    reached = True
-                    break
-            if reached:
-                soe_sf += 1
-
-        c = career.get(team, {})
+        c = counters[team]
+        wins = [c["titles"][k] for k in ["League", "Cup", "SOE", "SB"]]
+        car = career.get(team, {})
 
         rows1.append({
             "Team": team,
             "Base": round(BASE_RATINGS[team].Overall, 2),
             "Current": round(current_ratings[team].Overall, 2),
-            "Career": c.get("rating", 0.0),
+            "Career": car.get("rating", 0.0),
             "LG": wins[0],
             "Cup": wins[1],
             "SOE": wins[2],
             "SB": wins[3],
-            "Total": total,
-            "Playoffs": playoff_apps,
-            "Avg LG": avg_lg,
-            "Cup KO": cup_ko,
-            "SOE SF": soe_sf,
-            "Double": _double_crowns(history, team),
-            "Triple": _triple_crowns(history, team),
-            "Longest Title Drought": _longest_title_drought(history, team),
-            "Longest Playoff Streak": _longest_playoff_streak(history, team),
+            "Total": sum(wins),
+            "Playoffs": c["playoffs"],
+            "WC": c["po_stage_apps"]["wc"],
+            "DIV": c["po_stage_apps"]["div"],
+            "BC": c["po_stage_apps"]["bc"],
+            "SB App": c["po_stage_apps"]["sb"],
+            "Avg LG": round(c["rank_sum"] / n, 2) if n else 0.0,
+            "Cup KO": c["cup_ko_apps"],
+            "SOE SF": c["soe_sf_apps"],
+            "Double": c["double"],
+            "Triple": c["triple"],
+            "Longest Title Drought": _longest_gap(c["title_seasons"], n),
+            "Longest Playoff Streak": c["po_streak_best"],
         })
 
         rows2.append({
             "Team": team,
-            "Career": c.get("rating", 0.0),
-            "S": c.get("avg_S", 0.0),
-            "T": c.get("T_avg", 0.0),
-            "R": c.get("R_avg", 0.0),
-            "C": c.get("C_avg", 0.0),
-            "P": c.get("P_avg", 0.0),
-            "Playoff Win %": _playoff_win_pct(history, team),
-            "Cup KO Win %": _cup_ko_win_pct(history, team),
-            "SOE Win %": _soe_win_pct(history, team),
-            "LG Avg Points": _lg_avg_points(history, team),
+            "Career": car.get("rating", 0.0),
+            "S": car.get("avg_S", 0.0),
+            "T": car.get("T_avg", 0.0),
+            "R": car.get("R_avg", 0.0),
+            "C": car.get("C_avg", 0.0),
+            "P": car.get("P_avg", 0.0),
+            "Playoff Win %": round(100 * c["po_wins"] / c["po_games"], 1) if c["po_games"] else 0.0,
+            "Cup KO Win %": round(100 * c["cup_ko_wins"] / c["cup_ko_games"], 1) if c["cup_ko_games"] else 0.0,
+            "SOE Win %": round(100 * c["soe_wins"] / c["soe_ties"], 1) if c["soe_ties"] else 0.0,
+            "LG Avg Points": round(c["lg_pts_sum"] / n, 1) if n else 0.0,
         })
 
     df1 = pd.DataFrame(rows1)[TABLE1_COLUMNS]
@@ -2716,10 +2711,12 @@ if "All_Time_Stats" not in st.session_state:
 
 _CAREER_CACHE_KEY = "_career_cache"
 _hist_len = len(st.session_state["history"])
+_last_season = st.session_state["history"][-1]["Season"] if st.session_state["history"] else 0
+_cache_key = (_hist_len, _last_season)
 _cache = st.session_state.get(_CAREER_CACHE_KEY)
-if _cache is None or _cache.get("len") != _hist_len:
+if _cache is None or _cache.get("key") != _cache_key:
     _career_data = compute_career_ratings(st.session_state["history"])
-    st.session_state[_CAREER_CACHE_KEY] = {"len": _hist_len, "data": _career_data}
+    st.session_state[_CAREER_CACHE_KEY] = {"key": _cache_key, "data": _career_data}
 else:
     _career_data = _cache["data"]
 
@@ -2773,8 +2770,11 @@ with st.sidebar:
     if uploaded_save is not None:
         if st.button("Load Save", key="load_save_btn", use_container_width=True):
             try:
-                raw = uploaded_save.read().decode("utf-8")
-                payload = json.loads(raw)
+                payload = load_save(
+                    uploaded_save.name,
+                    uploaded_save.size,
+                    uploaded_save.getvalue(),
+                 )
                 ok, err = _decode_state_from_save(payload)
                 if ok:
                     st.success("Save loaded! Reloading...")
@@ -3031,17 +3031,13 @@ with tabs[1]:
             sel_team = st.selectbox("Select Team", sorted(TEAMS))
             profile_data = []
 
-            career_by_prefix = {}
-            for i in range(len(st.session_state["history"])):
-                prefix_career = compute_career_ratings(st.session_state["history"][:i + 1])
-                career_by_prefix[i] = prefix_career.get(sel_team, {}).get("rating", 0.0)
-
+            career_series = compute_career_prefix_series(st.session_state["history"], sel_team)
             running_current = BASE_RATINGS[sel_team].Overall
 
             for i, h in enumerate(st.session_state["history"]):
                 rank = h["Ranked"].index(sel_team) + 1
                 running_current = round(running_current + h["Deltas"][sel_team], 2)
-                career_val = career_by_prefix.get(i, 0.0)
+                career_val = career_series[i]
                 cups = [c for c, t in [("League", h["League Champ"]), ("Cup", h["Cup Champ"]), ("SOE", h["SOE Champ"]), ("SB", h["SB Champ"])] if t == sel_team]
 
                 made_playoffs = "No"
@@ -3054,7 +3050,6 @@ with tabs[1]:
                 elif sel_team == h["SOE Champ"]:
                     made_playoffs = "SOE Champion"
 
-                # Era at that season from diagnostics
                 diag = h.get("Diagnostics", {}).get(sel_team, {})
                 target_val = diag.get("target", 0.0)
                 era_label = get_era_label(target_val) if target_val else "Unknown"
@@ -3067,6 +3062,11 @@ with tabs[1]:
                     "Era": era_display,
                     "Championships": ", ".join(cups) if cups else "-",
                     "Playoff Qualification": made_playoffs,
+                    "Playoff Round": _team_playoff_round(h, sel_team),
+                    "Cup Round": _team_cup_result(h, sel_team),
+                    "SOE Round": _team_soe_result(h, sel_team),
+                    "League Position": rank,
+                    "League Points": h["Table"][sel_team]["pts"],
                 })
             df_profile = pd.DataFrame(profile_data)
             st.dataframe(df_profile, hide_index=True, use_container_width=True)
@@ -3121,8 +3121,6 @@ with tabs[1]:
                     df_eh = pd.DataFrame(era_hist_rows).set_index("Season")
                     st.dataframe(df_eh, hide_index=True, use_container_width=True)
 
-                    # Trend chart: season on x, team on y
-                    # We'll show target values as a line chart for a few teams
                     st.markdown("**Target trajectory for selected teams:**")
                     teams_chart = st.multiselect(
                         "Select teams to chart",
@@ -3327,9 +3325,9 @@ with tabs[4]:
 
                 with st.expander("📜 View League Game Log (All Simulated Games)"):
                     if s["league_results"]:
-                        show_games(s["league_results"], show_filters=True, key_prefix="live_leaguelog")
+                        show_games(s["league_results"], show_filters=True, key_prefix="live_league_games")
                     else:
-                        st.info("No games simulated yet.")
+                        st.info("No league games have been played yet.")
             else:
                 st.info("League has not started yet.")
 
