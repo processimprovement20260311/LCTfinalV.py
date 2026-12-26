@@ -2115,7 +2115,7 @@ def update_all_time_stats(history_entry):
 TABLE1_COLUMNS = [
     "Team", "Base", "Current", "Career",
     "LG", "Cup", "SOE", "SB", "Total", "Playoffs",
-    "WC", "DIV", "BC", "SB App",
+    "Byes (M/0/1/2)", "WC", "DIV", "BC", "SB App",
     "Avg LG", "Cup KO", "SOE SF", "Double", "Triple",
     "Longest Title Drought", "Longest Playoff Streak",
 ]
@@ -2133,6 +2133,7 @@ def _build_team_counters(history):
         t: {
             "titles": {"League": 0, "Cup": 0, "SOE": 0, "SB": 0},
             "playoffs": 0,
+            "po_entry": {"M": 0, "0": 0, "1": 0, "2": 0},
             "po_stage_apps": {"wc": 0, "div": 0, "bc": 0, "sb": 0},
             "rank_sum": 0.0,
             "cup_ko_apps": 0,
@@ -2158,6 +2159,8 @@ def _build_team_counters(history):
         cupd = h["Cup Data"]
         soed = h["SOE Data"]
         seed_values = set(p["seeds"].values())
+        wc_teams = {team for g in (p.get("wc") or []) for team in (g["home_team"], g["away_team"])}
+        div_teams = {team for g in (p.get("div") or []) for team in (g["home_team"], g["away_team"])}
 
         for t in TEAMS:
             c = counters[t]
@@ -2179,10 +2182,17 @@ def _build_team_counters(history):
 
             if t in seed_values:
                 c["playoffs"] += 1
+                if t in wc_teams:
+                    c["po_entry"]["0"] += 1
+                elif t in div_teams:
+                    c["po_entry"]["1"] += 1
+                else:
+                    c["po_entry"]["2"] += 1
                 c["po_streak_cur"] += 1
                 if c["po_streak_cur"] > c["po_streak_best"]:
                     c["po_streak_best"] = c["po_streak_cur"]
             else:
+                c["po_entry"]["M"] += 1
                 c["po_streak_cur"] = 0
 
             for stage in ["wc", "div", "bc", "sb"]:
@@ -2263,6 +2273,7 @@ def build_analytics_tables(history, current_ratings, career=None):
             "SB": wins[3],
             "Total": sum(wins),
             "Playoffs": c["playoffs"],
+            "Byes (M/0/1/2)": f"{c['po_entry']['M']} / {c['po_entry']['0']} / {c['po_entry']['1']} / {c['po_entry']['2']}",
             "WC": c["po_stage_apps"]["wc"],
             "DIV": c["po_stage_apps"]["div"],
             "BC": c["po_stage_apps"]["bc"],
