@@ -2117,7 +2117,6 @@ TABLE1_COLUMNS = [
     "LG", "Cup", "SOE", "SB", "Total", "Playoffs",
     "WC W", "WC L", "DIV W", "DIV L", "BC W", "BC L", "SB W", "SB L",
     "Avg LG", "Cup KO", "SOE SF", "Double", "Triple",
-    "Longest Title Drought", "Longest Playoff Streak",
 ]
 
 TABLE2_COLUMNS = [
