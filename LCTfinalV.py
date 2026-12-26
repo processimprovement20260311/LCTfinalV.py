@@ -2115,7 +2115,7 @@ def update_all_time_stats(history_entry):
 TABLE1_COLUMNS = [
     "Team", "Base", "Current", "Career",
     "LG", "Cup", "SOE", "SB", "Total", "Playoffs",
-    "Byes (M/0/1/2)", "WC", "DIV", "BC", "SB App",
+    "WC W", "WC L", "DIV W", "DIV L", "BC W", "BC L", "SB W", "SB L",
     "Avg LG", "Cup KO", "SOE SF", "Double", "Triple",
     "Longest Title Drought", "Longest Playoff Streak",
 ]
@@ -2134,7 +2134,8 @@ def _build_team_counters(history):
             "titles": {"League": 0, "Cup": 0, "SOE": 0, "SB": 0},
             "playoffs": 0,
             "po_entry": {"M": 0, "0": 0, "1": 0, "2": 0},
-            "po_stage_apps": {"wc": 0, "div": 0, "bc": 0, "sb": 0},
+            "po_stage_w": {"wc": 0, "div": 0, "bc": 0, "sb": 0},
+            "po_stage_l": {"wc": 0, "div": 0, "bc": 0, "sb": 0},
             "rank_sum": 0.0,
             "cup_ko_apps": 0,
             "soe_sf_apps": 0,
@@ -2198,10 +2199,12 @@ def _build_team_counters(history):
             for stage in ["wc", "div", "bc", "sb"]:
                 for g in p.get(stage) or []:
                     if t in (g["home_team"], g["away_team"]):
-                        c["po_stage_apps"][stage] += 1
                         c["po_games"] += 1
                         if g["winner"] == t:
+                            c["po_stage_w"][stage] += 1
                             c["po_wins"] += 1
+                        else:
+                            c["po_stage_l"][stage] += 1
 
             if cupd.get("seeds") and t in cupd["seeds"]:
                 c["cup_ko_apps"] += 1
@@ -2273,11 +2276,14 @@ def build_analytics_tables(history, current_ratings, career=None):
             "SB": wins[3],
             "Total": sum(wins),
             "Playoffs": c["playoffs"],
-            "Byes (M/0/1/2)": f"{c['po_entry']['M']} / {c['po_entry']['0']} / {c['po_entry']['1']} / {c['po_entry']['2']}",
-            "WC": c["po_stage_apps"]["wc"],
-            "DIV": c["po_stage_apps"]["div"],
-            "BC": c["po_stage_apps"]["bc"],
-            "SB App": c["po_stage_apps"]["sb"],
+            "WC W": c["po_stage_w"]["wc"],
+            "WC L": c["po_stage_l"]["wc"],
+            "DIV W": c["po_stage_w"]["div"],
+            "DIV L": c["po_stage_l"]["div"],
+            "BC W": c["po_stage_w"]["bc"],
+            "BC L": c["po_stage_l"]["bc"],
+            "SB W": c["po_stage_w"]["sb"],
+            "SB L": c["po_stage_l"]["sb"],
             "Avg LG": round(c["rank_sum"] / n, 2) if n else 0.0,
             "Cup KO": c["cup_ko_apps"],
             "SOE SF": c["soe_sf_apps"],
