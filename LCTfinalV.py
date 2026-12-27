@@ -2123,6 +2123,15 @@ TABLE2_COLUMNS = [
     "Team", "Career",
     "S", "T", "R", "C", "P",
     "Playoff Win %", "Cup KO Win %", "SOE Win %", "LG Avg Points",
+    "CUP R16 W", "CUP R16 L",
+    "CUP QF W", "CUP QF L",
+    "CUP SF W", "CUP SF L",
+    "CUP F W", "CUP F L",
+    "SOE R32 W", "SOE R32 L",
+    "SOE R16 W", "SOE R16 L",
+    "SOE QF W", "SOE QF L",
+    "SOE SF W", "SOE SF L",
+    "SOE F W", "SOE F L",
 ]
 
 
@@ -2135,6 +2144,10 @@ def _build_team_counters(history):
             "po_entry": {"M": 0, "0": 0, "1": 0, "2": 0},
             "po_stage_w": {"wc": 0, "div": 0, "bc": 0, "sb": 0},
             "po_stage_l": {"wc": 0, "div": 0, "bc": 0, "sb": 0},
+            "cup_stage_w": {"r16": 0, "qf": 0, "sf": 0, "f": 0},
+            "cup_stage_l": {"r16": 0, "qf": 0, "sf": 0, "f": 0},
+            "soe_stage_w": {"r32": 0, "r16": 0, "qf": 0, "sf": 0, "f": 0},
+            "soe_stage_l": {"r32": 0, "r16": 0, "qf": 0, "sf": 0, "f": 0},
             "rank_sum": 0.0,
             "cup_ko_apps": 0,
             "soe_sf_apps": 0,
@@ -2213,11 +2226,17 @@ def _build_team_counters(history):
                         c["cup_ko_games"] += 1
                         if series["winner"] == t:
                             c["cup_ko_wins"] += 1
+                            c["cup_stage_w"][stage] += 1
+                        else:
+                            c["cup_stage_l"][stage] += 1
             final = cupd.get("final")
             if final and t in (final["home_team"], final["away_team"]):
                 c["cup_ko_games"] += 1
                 if final["winner"] == t:
                     c["cup_ko_wins"] += 1
+                    c["cup_stage_w"]["f"] += 1
+                else:
+                    c["cup_stage_l"]["f"] += 1
 
             for stage in ["r32", "r16", "qf", "sf"]:
                 for series in soed.get(stage) or []:
@@ -2225,11 +2244,17 @@ def _build_team_counters(history):
                         c["soe_ties"] += 1
                         if series["winner"] == t:
                             c["soe_wins"] += 1
+                            c["soe_stage_w"][stage] += 1
+                        else:
+                            c["soe_stage_l"][stage] += 1
             sfinal = soed.get("final")
             if sfinal and t in (sfinal["home_team"], sfinal["away_team"]):
                 c["soe_ties"] += 1
                 if sfinal["winner"] == t:
                     c["soe_wins"] += 1
+                    c["soe_stage_w"]["f"] += 1
+                else:
+                    c["soe_stage_l"]["f"] += 1
 
             for series in soed.get("sf") or []:
                 if t in series["matchup"].split(" vs "):
@@ -2304,6 +2329,24 @@ def build_analytics_tables(history, current_ratings, career=None):
             "Cup KO Win %": round(100 * c["cup_ko_wins"] / c["cup_ko_games"], 1) if c["cup_ko_games"] else 0.0,
             "SOE Win %": round(100 * c["soe_wins"] / c["soe_ties"], 1) if c["soe_ties"] else 0.0,
             "LG Avg Points": round(c["lg_pts_sum"] / n, 1) if n else 0.0,
+            "CUP R16 W": c["cup_stage_w"]["r16"],
+            "CUP R16 L": c["cup_stage_l"]["r16"],
+            "CUP QF W": c["cup_stage_w"]["qf"],
+            "CUP QF L": c["cup_stage_l"]["qf"],
+            "CUP SF W": c["cup_stage_w"]["sf"],
+            "CUP SF L": c["cup_stage_l"]["sf"],
+            "CUP F W": c["cup_stage_w"]["f"],
+            "CUP F L": c["cup_stage_l"]["f"],
+            "SOE R32 W": c["soe_stage_w"]["r32"],
+            "SOE R32 L": c["soe_stage_l"]["r32"],
+            "SOE R16 W": c["soe_stage_w"]["r16"],
+            "SOE R16 L": c["soe_stage_l"]["r16"],
+            "SOE QF W": c["soe_stage_w"]["qf"],
+            "SOE QF L": c["soe_stage_l"]["qf"],
+            "SOE SF W": c["soe_stage_w"]["sf"],
+            "SOE SF L": c["soe_stage_l"]["sf"],
+            "SOE F W": c["soe_stage_w"]["f"],
+            "SOE F L": c["soe_stage_l"]["f"],
         })
 
     df1 = pd.DataFrame(rows1)[TABLE1_COLUMNS]
