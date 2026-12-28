@@ -1246,7 +1246,7 @@ def step_soe_final(state):
 
 
 # ---------------- PLAYOFFS ----------------
-def init_playoffs(state):
+def _compute_playoff_field(state):
     ranked, _ = m10_league_table(state)
 
     league_champ = ranked[0]
@@ -1265,10 +1265,36 @@ def init_playoffs(state):
 
     available = [t for t in ranked if t not in champs]
     at_large_teams = available[:at_large_count]
-
     wc_pool = available[at_large_count:]
-    wc_rng = SubStreams(subseed(state["run_seed"], f"S{state['season']}:wc")).get("wildcard")
-    wc_team = wc_pool[wc_rng.next_int(0, len(wc_pool) - 1)]
+
+    return {
+        "ranked": ranked,
+        "league_champ": league_champ,
+        "cup_champ": cup_champ,
+        "soe_champ": soe_champ,
+        "fmt": fmt,
+        "champs": champs,
+        "at_large_teams": at_large_teams,
+        "wc_pool": wc_pool,
+    }
+
+
+def init_playoffs(state, forced_wildcard=None):
+    field = _compute_playoff_field(state)
+
+    ranked = field["ranked"]
+    league_champ = field["league_champ"]
+    cup_champ = field["cup_champ"]
+    soe_champ = field["soe_champ"]
+    fmt = field["fmt"]
+    at_large_teams = field["at_large_teams"]
+    wc_pool = field["wc_pool"]
+
+    if forced_wildcard is not None and forced_wildcard in wc_pool:
+        wc_team = forced_wildcard
+    else:
+        wc_rng = SubStreams(subseed(state["run_seed"], f"S{state['season']}:wc")).get("wildcard")
+        wc_team = wc_pool[wc_rng.next_int(0, len(wc_pool) - 1)]
 
     seeds = {}
     qual_reasons = {}
@@ -3629,10 +3655,53 @@ with tabs[4]:
                 if s["soe"] is None or s["soe"]["final"] is None:
                     st.info("🔒 Finish the SOE first.")
                 else:
-                    if st.button("Initialize Playoffs", key="live_init_playoffs"):
-                        s["playoffs"] = init_playoffs(s)
-                        st.session_state[LIVE_KEY] = s
-                        st.rerun()
+                    field = _compute_playoff_field(s)
+
+                    st.markdown("#### 🎟️ Wildcard Selection")
+
+                    qual_display = []
+                    for c in field["champs"]:
+                        reason = (
+                            "League Champion" if c == field["league_champ"]
+                            else "Cup Champion" if c == field["cup_champ"]
+                            else "SOE Champion"
+                        )
+                        qual_display.append(f"{c} ({reason})")
+                    for t in field["at_large_teams"]:
+                        qual_display.append(f"{t} (League {field['ranked'].index(t) + 1}th)")
+
+                    st.markdown("**Already Qualified:**")
+                    st.write(", ".join(qual_display))
+
+                    st.markdown("**Eligible Wildcard Pool:**")
+                    st.write(", ".join(field["wc_pool"]) if field["wc_pool"] else "None")
+
+                    if field["wc_pool"]:
+                        wc_mode = st.radio(
+                            "Wildcard Selection Mode",
+                            ["Manual", "Auto"],
+                            key="live_wc_mode",
+                            horizontal=True,
+                        )
+                        if wc_mode == "Manual":
+                            wc_choice = st.selectbox(
+                                "Select Wildcard Team",
+                                field["wc_pool"],
+                                key="live_wc_choice",
+                            )
+                            if st.button("✅ Confirm Wildcard & Start Playoffs", key="live_confirm_wc"):
+                                s["playoffs"] = init_playoffs(s, forced_wildcard=wc_choice)
+                                s["phase"] = "playoffs"
+                                st.session_state[LIVE_KEY] = s
+                                st.rerun()
+                        else:
+                            if st.button("🎲 Auto-Select Wildcard & Start Playoffs", key="live_auto_wc"):
+                                s["playoffs"] = init_playoffs(s)
+                                s["phase"] = "playoffs"
+                                st.session_state[LIVE_KEY] = s
+                                st.rerun()
+                    else:
+                        st.warning("No eligible wildcard teams in the pool.")
             else:
                 if advance_playoff_stage_if_needed(s):
                     st.session_state[LIVE_KEY] = s
