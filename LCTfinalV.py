@@ -64,7 +64,7 @@ CAREER_CFG = {
     "cup_qf": 4, "cup_sf": 6, "cup_final": 10,
     "soe_qf": 3, "soe_sf": 5, "soe_final": 8,
 
-    "league_eff_max": 30,
+    "league_eff_max": 24,
     "appear_streak_threshold": 3,
     "appear_streak_rate": 1.5,
     "appear_streak_cap": 15,
