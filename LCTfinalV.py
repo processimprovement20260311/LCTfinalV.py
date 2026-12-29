@@ -48,7 +48,7 @@ CYCLE_CFG = {
 
 # ---- Career Rating tuning knobs ----
 CAREER_CFG = {
-    "sb_trophy": 100,
+    "sb_trophy": 190,
     "league_trophy": 45,
     "cup_trophy": 35,
     "soe_trophy": 25,
